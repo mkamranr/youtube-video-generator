@@ -34,6 +34,21 @@ HYPE_WORDS = ("revolutionary", "unlimited", "best ever", "game changer", "game-c
               "mind-blowing", "insane", "completely free", "100% free", "完全")
 CLAIM_PATTERNS = (r"\bfree\b", r"\boffline\b", r"\bon (?:a|your|any) laptop\b",
                   r"\bopen[- ]source\b", r"\bprivate\b")
+# Stock openers: lines that could open any tech video unchanged, so they promise nothing about
+# THIS one. Viewers have learned to scroll past them; a hook that starts with one is struck out.
+STOCK_OPENERS = (r"^\W*stop (?:doing|using|scrolling|making|wasting)\b",
+                 r"^\W*(?:you'?re|you are) (?:doing|using) .{1,40}? wrong\b",
+                 r"^\W*(?:you'?ve|you have) been (?:doing|using) .{1,40}? wrong\b",
+                 r"^\W*no ?one(?:'s| is)? talk(?:s|ing) about\b", r"^\W*nobody(?:'s| is)? talk",
+                 r"^\W*\d{2}(?:\.\d)? ?% of (?:people|developers|devs|you|users)\b",
+                 r"^\W*most (?:people|developers|devs) (?:don'?t|do not|are)\b",
+                 r"^\W*you won'?t believe\b", r"^\W*this changes everything\b",
+                 r"^\W*(?:here'?s|this is) why\b", r"^\W*did you know\b",
+                 r"^\W*wait (?:until|till) you see\b", r"^\W*(?:you|we) need to talk about\b",
+                 r"^\W*(?:this|it) is (?:huge|crazy|insane|wild)\b", r"^\W*pov\b",
+                 r"^\W*if you'?re still (?:doing|using)\b", r"^\W*don'?t (?:do|use) this\b",
+                 r"^\W*(?:this|the) one (?:trick|tip|hack)\b", r"^\W*(?:everyone|everybody) is\b")
+
 BANNED_OPENERS = (r"^\s*today,? we(?:'re| are| will)", r"^\s*in this video", r"^\s*hey\b",
                   r"^\s*hi\b", r"^\s*hello\b", r"^\s*welcome\b", r"^\s*what'?s up\b",
                   r"^\s*let'?s (?:take a look|look at|talk about|dive)")
@@ -92,6 +107,16 @@ def hype_reason(text: str, supported: bool) -> str:
     return ""
 
 
+def stock_opener(text: str) -> str:
+    """The stock opener `text` starts with ("stop doing"), or "" when it opens on its own words."""
+    low = text.lower().replace("’", "'")
+    for pat in STOCK_OPENERS:
+        m = re.search(pat, low)
+        if m:
+            return re.sub(r"^\W+|\W+$", "", m.group(0))
+    return ""
+
+
 def normalize_hooks(raw) -> list:
     out = []
     for h in raw if isinstance(raw, list) else []:
@@ -122,6 +147,8 @@ def select_hook(hooks: list) -> int:
             reason = "not supported by the source"
         elif int(h["scores"].get("factual", 0)) < MIN_FACTUAL:
             reason = f"factual support below {MIN_FACTUAL}"
+        elif stock_opener(h["text"]):
+            reason = f'stock opener "{stock_opener(h["text"])}" - says nothing about this video'
         else:
             reason = hype_reason(h["text"], h.get("supported", True))
         h["rejected"] = reason
@@ -206,6 +233,14 @@ def apply_hook(reel: dict, index: int | None = None) -> dict:
     return reel
 
 
+def add_hooks(reel: dict, raw) -> dict:
+    """Append fresh hook candidates (after every earlier one was struck out), pick again and open
+    scene 1 on the winner. The struck-out ones stay, with their reasons, for the approval page."""
+    reel["hooks"] = (reel.get("hooks") or []) + normalize_hooks(raw)
+    reel["chosen"] = select_hook(reel["hooks"])
+    return apply_hook(reel)
+
+
 def narration(reel: dict) -> str:
     return " ".join(s["voiceover"] for s in reel.get("scenes") or [] if s.get("voiceover"))
 
@@ -241,6 +276,10 @@ def validate(reel: dict, target_words: int | None) -> list:
         if re.search(pat, first):
             issues.append("the script opens with an introduction instead of the hook")
             break
+    else:
+        stock = stock_opener(first)
+        if stock:
+            issues.append(f'the script opens on the stock line "{stock}" instead of a specific hook')
     roles = [s["role"] for s in scenes]
     if "demo" not in roles:
         issues.append("no demonstration scene proves the main claim")

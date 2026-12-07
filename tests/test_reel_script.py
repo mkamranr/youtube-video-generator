@@ -91,6 +91,24 @@ class HookSelection(unittest.TestCase):
         hooks = reel.normalize_hooks([{"text": "Unlimited power", "scores": _scores()}])
         self.assertEqual(reel.select_hook(hooks), -1)
 
+    def test_stock_openers_are_struck_even_with_top_scores(self):
+        top = _scores(**{k: 5 for k in reel.SCORE_KEYS})
+        hooks = reel.normalize_hooks([
+            {"text": "Stop doing this with your local LLM.", "scores": top},
+            {"text": "You're using Docker wrong.", "scores": top},
+            {"text": "Nobody is talking about this new GPU trick.", "scores": top},
+            {"text": "99% of developers miss this setting.", "scores": top},
+            {"text": "This 8 GB laptop runs a 70B model.", "scores": _scores()},
+        ])
+        self.assertEqual(reel.select_hook(hooks), 4)
+        self.assertIn("stop doing", hooks[0]["rejected"])
+        self.assertTrue(all("stock opener" in h["rejected"] for h in hooks[:4]))
+
+    def test_stock_opener_only_matches_the_start(self):
+        self.assertEqual(reel.stock_opener("Why most builds stop using the cache"), "")
+        self.assertEqual(reel.stock_opener("One flag cut our build from 9 minutes to 40 seconds."), "")
+        self.assertEqual(reel.stock_opener("“Stop using print for debugging”"), "stop using")
+
 
 class Validation(unittest.TestCase):
 
@@ -106,6 +124,11 @@ class Validation(unittest.TestCase):
         r = self._reel()
         r["scenes"][0]["voiceover"] = "Today we're going to look at a new engine. " + _vo(9)
         self.assertTrue(any("introduction" in i for i in reel.validate(r, None)))
+
+    def test_stock_opener_in_scene_one_is_flagged(self):
+        r = self._reel()
+        r["scenes"][0]["voiceover"] = "Stop doing this. " + _vo(9)
+        self.assertTrue(any("stock line" in i for i in reel.validate(r, None)))
 
     def test_missing_demo_and_two_ctas(self):
         r = self._reel()
@@ -242,6 +265,26 @@ class DraftAndApprove(unittest.TestCase):
         self.assertIn("demo", [s["role"] for s in plan["reel"]["scenes"]])
         self.assertEqual(plan["reel"]["issues"], [])
 
+    def test_all_stock_hooks_asks_for_fresh_ones(self):
+        job = self._job()
+        raw = copy.deepcopy(RAW)
+        raw["hooks"] = [{"text": t, "scores": _scores()} for t in
+                        ("Stop doing this.", "You're using GPUs wrong.", "Nobody talks about this.",
+                         "Did you know this?", "This changes everything.")]
+        raw["scenes"][0]["voiceover"] = "Stop doing this. " + _vo(1)
+        fresh = [{"text": "One GPU, a model twice its memory size.", "category": "outcome",
+                  "scores": _scores(clarity=5), "supported": True}]
+        with mock.patch.object(pipeline, "_length_params", return_value=(None, None, None, None)), \
+             mock.patch.object(llm, "write_reel_script", return_value=raw), \
+             mock.patch.object(llm, "rewrite_hooks", return_value=fresh) as rh, \
+             mock.patch.object(llm, "tighten_reel_script", return_value=[]):
+            self.mgr._draft_script(job)
+        rh.assert_called_once()
+        plan = json.loads((job.dir / "plan.json").read_text(encoding="utf-8"))
+        self.assertEqual(plan["reel"]["chosen"], 5)
+        self.assertEqual(plan["reel"]["scenes"][0]["voiceover"],
+                         "One GPU, a model twice its memory size. " + _vo(1))
+
     def test_approve_with_hook_swap_rebuilds_narration(self):
         job = self._job()
         with mock.patch.object(pipeline, "_length_params", return_value=(None, None, None, None)), \
@@ -281,6 +324,21 @@ class Prompt(unittest.TestCase):
         self.assertIn("exactly ONE \"cta\" scene", u)
         self.assertIn("Never claim something is free", u)
         self.assertIn("Plan hook line", u)
+        self.assertIn("first 5-10 seconds", u)
+        self.assertIn("Stop doing this", u)
+
+    def test_paragraph_writer_gets_the_opening_rules_but_not_for_transcripts(self):
+        seen = []
+
+        def fake(messages, max_tokens=8000):
+            seen.append(messages[1]["content"])
+            return {"title": "t", "narration": "words here", "style": "s"}
+
+        with mock.patch.object(llm, "_chat", fake), mock.patch.object(config, "SCRIPT_REVIEW", False):
+            llm.write_script_from_prompt("local LLMs", "topic", words=100, channel=CHANNEL)
+            llm.write_script_from_prompt("my exact words", "transcript", channel=CHANNEL)
+        self.assertIn("THE OPENING", seen[0])
+        self.assertNotIn("THE OPENING", seen[1])
 
 
 class HeadlineCap(unittest.TestCase):

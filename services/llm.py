@@ -445,6 +445,8 @@ def write_script_from_prompt(text: str, source_kind: str, art_style: str = "",
     if hook.strip() and source_kind != "transcript":
         task += ('\nThe video opens on this hook - use it as the first spoken line, word for word: '
                  f'"{hook.strip()}"')
+    if source_kind != "transcript" and _channel(channel)["audience"] != "kids":
+        task += "\n\n" + HOOK_CRAFT
     revision = ""
     if feedback:
         revision = '\n\nThe user reviewed a previous draft and asked for these changes: "' + feedback + '"'
@@ -470,10 +472,30 @@ Return JSON with keys:
     return plan
 
 
+# What decides whether a short is watched: the viewer chooses in the first 5-10 seconds. Shared by
+# the reel writer, the paragraph writer and the weekly planner, so every path opens the same way.
+STOCK_HOOKS = ('"Stop doing this", "Stop using X", "You\'re doing X wrong", "Nobody is talking about '
+               'this", "99% of people...", "Most developers don\'t...", "You won\'t believe...", "This '
+               'changes everything", "Here\'s why...", "Did you know...", "Wait until you see...", '
+               '"This is huge", "POV:", "If you\'re still using X..."')
+
+HOOK_CRAFT = f"""THE OPENING (the first 5-10 seconds decide whether anyone watches the rest):
+- Line 1 (0-2 s) is about THIS video and nothing else: the concrete result, the surprising number,
+  the before/after, the exact tool or the exact pain - something the viewer can picture. Test: if the
+  line could open any other tech video unchanged, it is not a hook - rewrite it.
+- Line 2 (by about 8 s) raises the stakes or opens a loop - what it costs them, what is strange about
+  it, what they will see in a moment - and does NOT pay it off yet; the demo pays it off.
+- Patterns that work: result first ("This 8 GB laptop is running a 70-billion-parameter model.");
+  a specific number ("One flag cut our build from 9 minutes to 40 seconds."); a before/after
+  contrast; a precise question the viewer already has ("Why does your RAG bot quote the wrong file?");
+  a specific mistake with its cost ("Splitting PDFs every 500 characters is why your answers are vague.").
+- Never open on a stock line: {STOCK_HOOKS}. No greeting, no "today we're going to look at", no "in
+  this video", no channel introduction. Under 15 words, plain words, nothing the source cannot back.
+"""
+
 REEL_RULES = """REEL FORMAT (a vertical Instagram Reel / YouTube Short for a technology audience):
-- Lead with the most compelling VERIFIED outcome, result or question. No greeting, no "today we're going
-  to look at", no "in this video", no channel introduction.
-- Order: HOOK (0-2 s, one idea) -> CONTEXT (why the viewer should care) -> DEMO (the actual interface,
+- Lead with the most compelling VERIFIED outcome, result or question.
+""" + HOOK_CRAFT + """- Order: HOOK (0-2 s, one idea) -> CONTEXT (why the viewer should care) -> DEMO (the actual interface,
   workflow, output or benchmark that proves the claim) -> PAYOFF (the takeaway, the limitation or the
   practical use) -> CTA (exactly one, fitted to the content).
 - Translate features into benefits: "4-bit quantization of a 27B model" -> "fit a powerful model into
@@ -498,7 +520,8 @@ _REEL_SCHEMA = """Return JSON with keys:
 - "central_message": the ONE thing the viewer should remember, one sentence.
 - "audience_benefit": what the viewer can now do, save or try, one sentence.
 - "hooks": at least 5 candidate opening lines (max 15 words each), each from a DIFFERENT category of:
-  outcome, surprise, problem_solution, curiosity, comparison, demo_first, list. Each is an object
+  outcome, surprise, problem_solution, curiosity, comparison, demo_first, list. Each names something
+  specific to this video, and none is a stock opener (see THE OPENING). Each is an object
   {{"text", "category", "scores": {{"clarity", "relevance", "curiosity", "specificity", "factual",
   "accessibility"}} each 1-5, "supported": true only if every claim in it is backed by the source}}.
   Score honestly: "factual" is how well the source backs it; "accessibility" is how well a viewer with
@@ -574,6 +597,32 @@ repetition rather than cramming. Return JSON with one key:
                  {"role": "user", "content": user}])
     scenes = out.get("scenes")
     return scenes if isinstance(scenes, list) else []
+
+
+def rewrite_hooks(reel: dict, channel: dict | None = None) -> list:
+    """Fresh hook candidates for a reel whose every candidate was struck out (services/reel.py
+    select_hook gives the reasons). The scenes stand in for the source: a hook may only promise
+    what the script itself shows. Returns the raw list, [] when the LLM gave nothing usable."""
+    struck = "\n".join(f'- "{h["text"]}" - {h["rejected"]}' for h in reel.get("hooks") or [])
+    body = " ".join(s.get("voiceover", "") for s in reel.get("scenes") or [])[:5000]
+    user = f"""Every opening line written for this reel was rejected:
+{struck}
+
+The reel's one message: "{reel.get('central_message', '')}"
+What the viewer gets: "{reel.get('audience_benefit', '')}"
+The script it opens:
+\"\"\"{body}\"\"\"
+
+{HOOK_CRAFT}
+Write 5 NEW candidate opening lines (max 15 words each), each from a different category of: outcome,
+surprise, problem_solution, curiosity, comparison, demo_first, list. Every claim must be backed by the
+script above; no hype words. Return JSON with one key:
+- "hooks": a list of {{"text", "category", "scores": {{"clarity", "relevance", "curiosity",
+  "specificity", "factual", "accessibility"}} each 1-5, "supported": true only if the script backs it}}."""
+    out = _chat([{"role": "system", "content": _system(channel, spoken=True)},
+                 {"role": "user", "content": user}])
+    hooks = out.get("hooks")
+    return hooks if isinstance(hooks, list) else []
 
 
 SHORT_SCRIPT_RATIO = 0.85   # a draft below target * this is extended once before it is spoken
@@ -1265,7 +1314,9 @@ PLAN_ROW_KEYS_NO_CHARACTERS = (
     '- "thumbnail_idea": one sentence describing the thumbnail picture - the object, screen or moment '
     'it shows and the feeling it gives (an unnamed person may be in frame, never the point).\n'
     '- "hook": the spoken opening line of the video, max 15 words, in quotation marks, spoken '
-    'straight to the viewer.')
+    'straight to the viewer. It names something specific to THIS video - the result, a number, the '
+    'before/after, the exact pain - so it could not open any other video; never a stock opener '
+    'like ' + STOCK_HOOKS + '.')
 
 
 def _plan_row_keys(channel: dict | None) -> str:

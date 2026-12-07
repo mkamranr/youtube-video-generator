@@ -67,11 +67,20 @@ A hook is struck out (`rejected` says why) when:
 - the writer marked it `supported: false`;
 - its `factual` score is below 4 (factual support is mandatory, whatever the other scores say);
 - it uses a hype word (revolutionary, unlimited, best ever, game changer, mind-blowing, …);
-- it claims *free*, *offline*, *open-source*, *private* or *on a laptop* without support.
+- it claims *free*, *offline*, *open-source*, *private* or *on a laptop* without support;
+- it starts with a stock opener that could open any tech video ("Stop doing this", "You're using X
+  wrong", "Nobody is talking about…", "99% of developers…", "Did you know…", "Here's why…", …
+  see `reel.STOCK_OPENERS`), whatever its scores.
 
 Of the rest, the highest total wins, then clarity, then the earlier hook. The winner becomes the
 first spoken line of scene 1. Every candidate stays in the plan with its scores, so a later
-experiment can try another.
+experiment can try another. When every candidate is struck out, `llm.rewrite_hooks` is asked once
+for five fresh ones, given the reasons and the scenes; the old ones stay in the list, struck out.
+
+Every script prompt (reel, paragraph writer for non-kids channels, weekly planner hook) carries the
+same opening brief, `llm.HOOK_CRAFT`: line 1 names something only this video has (the result, a
+number, a before/after, the exact pain), and line 2, by about 8 s, raises the stakes or opens a
+loop that the demo pays off.
 
 ### Script check (`reel.validate`)
 
@@ -80,7 +89,7 @@ Issues are shown on the approval page and logged. The check flags:
 - fewer than 5 hooks;
 - no usable hook;
 - scene 1 that is not the hook;
-- an opener like "Today we're…", "In this video…" or a greeting;
+- an opener like "Today we're…", "In this video…" or a greeting, or a stock opener (above);
 - no demo scene;
 - anything but exactly one CTA, and the CTA not being last;
 - no central message;

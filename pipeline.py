@@ -398,6 +398,14 @@ def _draft_reel(job: Job, source_text: str, words, feedback: str, previous_reel:
                                 words=words, feedback=feedback, previous=previous_reel,
                                 channel=job.channel, hook=job.hook)
     rl = reel.build(raw, script_version=version)
+    if rl["chosen"] < 0 and rl["hooks"]:
+        # every candidate was struck out (stock opener, hype, unsupported): one round of fresh ones
+        job.add_log("reel hooks: none usable (" + "; ".join(h["rejected"] for h in rl["hooks"])
+                    + ") - asking for new ones")
+        try:
+            reel.add_hooks(rl, llm.rewrite_hooks(rl, channel=job.channel))
+        except Exception as e:  # noqa: BLE001 - the validator still flags it for the reviewer
+            job.add_log(f"hook rewrite failed ({e})")
     issues = reel.validate(rl, words)
     if issues:
         job.add_log("reel script check: " + "; ".join(issues) + " - asking for a rewrite")
