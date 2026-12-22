@@ -520,6 +520,7 @@ THUMB_TEXT_ENABLED = True       # master switch, like CAPTIONS_ENABLED; per chan
 THUMB_TEXT_VARIANTS = 3         # text versions offered on the job page (0 = the clean render only)
 THUMB_TEXT_ACCENT = ""          # "" = use STORYBOARD_ACCENT
 THUMB_COVER_ENABLED = True      # 9:16 videos also get a poster-style reel cover (services/thumbcover.py)
+THUMB_POSTER_ENABLED = True     # 9:16 and 16:9 videos get a designed poster thumbnail (services/thumbdesigns.py)
 # Burned-in captions. The words come from the script itself: the narration is timed with whisper
 # and snapped back onto the written text, so captions show what was written, not what whisper
 # thought it heard. Story and music videos are already timed and pay nothing.
@@ -934,6 +935,11 @@ EDITABLE_SETTINGS = {
                             "handwritten tag, written by the LLM and drawn over the thumbnail picture. "
                             "Offered first, so it ships unless another variant is picked. Needs "
                             "Thumbnail text on; applies to videos planned after it is switched on"),
+    "THUMB_POSTER_ENABLED": (bool, lambda v: True, "Thumbnail: poster designs",
+                             "9:16 and 16:9 videos also get a designed poster thumbnail, made the "
+                             "active one: one of several designs (kids channels get their own "
+                             "playful set), a different design from the channel's previous video. "
+                             "Costs one more picture render per video. Needs Thumbnail text on"),
     "STORYBOARD_MOTION": (bool, lambda v: True, "Story board: card motion",
                           "Cards ease into place (a short slide or rise) instead of only fading in. Costs "
                           "nothing: the movement is a per-frame position in the overlay pass that already runs"),

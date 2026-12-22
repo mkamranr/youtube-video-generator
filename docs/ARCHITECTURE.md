@@ -90,6 +90,14 @@ services/
                        no disk and no pipeline import - the stitch is pipeline._run_compilation
   thumbtext.py         The punchy line drawn over the generated thumbnail, in three treatments;
                        the active one is copied to thumbnail.jpg
+  thumbdesigns.py      Poster-thumbnail registry: the designs, the per-channel pools (kids channels
+                       get only the kids designs) and the rotation that gives each video a different
+                       design from the channel's previous one (output/thumb_design_rotation.json)
+  thumbmodern.py       Poster copy + icons, the shared drawing kit (text blocks, logo marks, fitting)
+                       and the "tech" design; thumbposters.py holds bold / howto / cinematic,
+                       thumbkids.py the three kids designs (fonts in fonts/cover/)
+  thumbtech.py         Four uncluttered tech designs (clean, split, glass, spotlight): one title, one
+                       accent line, at most one small label; the dense tech poster is picker-only
   sfx.py               The card whoosh, synthesized once with ffmpeg and cached, laid out on one
                        full-length track so the mix gains a single input however many cards appear
   ffbin.py             Locates modern ffmpeg/ffprobe (static-ffmpeg bundle, env override, PATH fallback)

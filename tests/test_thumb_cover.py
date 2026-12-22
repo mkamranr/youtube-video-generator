@@ -15,7 +15,7 @@ import config
 TMP = Path(tempfile.mkdtemp(prefix="videogen-cover-"))
 config.OUTPUT_DIR = TMP / "output"
 
-from services import llm, thumbcover  # noqa: E402  (config patched first)
+from services import llm, thumbcover, video  # noqa: E402  (config patched first)
 import pipeline  # noqa: E402
 
 FULL = {"headline": "Xiaomi-*OCR-0*", "strip": "The 0.8B Model.",
@@ -106,7 +106,7 @@ class Render(unittest.TestCase):
         logo = self.d / "logo.png"
         Image.new("RGBA", (100, 100), (255, 0, 0, 255)).save(logo)
         out = thumbcover.render(self.base, self.d / "c.jpg", FULL, logo=logo)
-        lw, margin = int(720 * 0.16), max(8, int(720 * 0.025))
+        lw, margin = int(720 * video.LOGO_WIDTH), max(8, int(720 * 0.025))
         with Image.open(out) as a:
             r, g, b = a.convert("RGB").getpixel((720 - margin - lw // 2, margin + lw // 2))
         self.assertGreater(r, 200)

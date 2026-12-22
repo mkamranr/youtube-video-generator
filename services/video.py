@@ -279,14 +279,17 @@ def fill_letterbox(img, min_fraction: float = 0.10):
     return bg, True
 
 
+LOGO_WIDTH = 0.22    # the channel logo on a thumbnail: this fraction of the frame width
+
+
 def overlay_logo(img, logo):
-    """Paste the channel logo top-right on a PIL image in place: 16% of the width, 2.5% margin.
+    """Paste the channel logo top-right on a PIL image in place: LOGO_WIDTH of the width, 2.5% margin.
 
     Shared by make_thumbnail and the reel cover (services/thumbcover.py), which washes the
     picture and so has to put the logo back on top at exactly the same place."""
     from PIL import Image
     lg = Image.open(logo).convert("RGBA")
-    lw = max(1, int(img.width * 0.16))
+    lw = max(1, int(img.width * LOGO_WIDTH))
     lh = max(1, int(lg.height * lw / lg.width))
     lg = lg.resize((lw, lh), Image.LANCZOS)
     margin = max(8, int(img.width * 0.025))

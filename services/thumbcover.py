@@ -13,6 +13,7 @@ on a 1080x1920 canvas and scaled back to the base's size, so it only applies to 
 Fonts are the open-licence ones in fonts/cover/ (Poppins, Permanent Marker); a missing file falls
 back to the story board's bold font so a cover still renders on a stripped-down install.
 """
+import functools
 import math
 import random
 import re
@@ -110,11 +111,22 @@ def eligible_aspect(aspect_ratio: str) -> bool:
 _FONT_DIR = config.BASE_DIR / "fonts" / "cover"
 
 
+@functools.lru_cache(maxsize=1024)
 def _font(name: str, size: int):
+    """A cover font at `size`, cached (the _fit loops ask for dozens of sizes per line).
+
+    A variable font ("...-Variable.ttf", e.g. Fredoka) is set to its bold weight."""
     try:
-        return ImageFont.truetype(str(_FONT_DIR / name), int(size))
+        f = ImageFont.truetype(str(_FONT_DIR / name), int(size))
     except OSError:
         return storyboard.load_font(int(size), bold=True)
+    if "Variable" in name:
+        try:
+            f.set_variation_by_axes([700 if a.get("name") == b"Weight" else a.get("default")
+                                     for a in f.get_variation_axes()])
+        except Exception:  # noqa: BLE001 - FreeType without variation support: the default weight
+            pass
+    return f
 
 
 def _fit(text: str, name: str, max_w: float, max_size: int, min_size: int = 36):
@@ -243,7 +255,7 @@ def draw(base: Image.Image, cover: dict, seed: int = 7) -> Image.Image:
     size = base.size
     rng = random.Random(seed)
     img = _backdrop(base.convert("RGBA").resize((DW, DH), Image.LANCZOS))
-    y = 205
+    y = 285                 # under the channel logo (video.LOGO_WIDTH of the width, top-right)
 
     # headline + the follow-up lines, one shadowed layer
     text = Image.new("RGBA", (DW, DH))
@@ -358,7 +370,7 @@ def render(base_jpg, out_jpg, cover: dict, logo=None) -> Path:
         video.overlay_logo(out, logo)
     else:
         W = out.width
-        side = int(0.19 * W)
+        side = int(0.25 * W)
         box = (W - side, 0, W, side)
         out.paste(original.crop(box), box[:2])
     out_jpg = Path(out_jpg)

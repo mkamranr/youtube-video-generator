@@ -14,7 +14,7 @@ from pathlib import Path
 import config
 from services import (avatar, browser, captions, cast, chapters, channels, comfy, compilation,
                       gpu, llm, lyrics, music_upload, repo, resource, schedule, sfx, story, storyboard,
-                      thumbcover, thumbmodern, thumbtext, transcript, tts, video, voices)
+                      thumbcover, thumbdesigns, thumbmodern, thumbtext, transcript, tts, video, voices)
 from services import cardtemplates, qa, reel
 
 
@@ -1194,16 +1194,18 @@ def _thumb_variants(job: Job, plan: dict, select=None) -> int:
     # without its words it is no poster at all.
     has_modern = False
     if modern.exists() and plan.get("thumbnail_modern"):
+        # a plan from before there were several designs has no thumbnail_design: the tech poster
+        design = plan.get("thumbnail_design") or "tech"
         try:
-            path = thumbmodern.render(modern, thumbtext.variant_path(d, len(recs) + 1),
-                                      plan["thumbnail_modern"],
-                                      brand=str((job.channel or {}).get("name") or ""),
-                                      logo=_logo_for(job))
-            recs.append({"file": path.name, "text": thumbmodern.summary(plan["thumbnail_modern"]),
-                         "layout": "modern", "presenter": False})
+            path = thumbdesigns.render(modern, thumbtext.variant_path(d, len(recs) + 1),
+                                       plan["thumbnail_modern"],
+                                       brand=str((job.channel or {}).get("name") or ""),
+                                       logo=_logo_for(job), design=design)
+            recs.append({"file": path.name, "text": thumbdesigns.summary(plan["thumbnail_modern"], design),
+                         "layout": "modern", "design": design, "presenter": False})
             has_modern = True
         except Exception as e:  # noqa: BLE001 - the classic variants still stand
-            job.add_log(f"modern thumbnail skipped ({e})")
+            job.add_log(f"poster thumbnail skipped ({e})")
     if select == MODERN or was_modern:
         # asked for the poster, or it was the active one and the classic variants before it
         # changed in number (an edited line): keep pointing at the poster, not at its old index
@@ -1217,6 +1219,32 @@ def _thumb_variants(job: Job, plan: dict, select=None) -> int:
 
 MODERN_BASE = "thumb_base_modern.jpg"
 MODERN = "modern"     # _thumb_variants(select=MODERN): make the modern poster the active one
+
+
+def _poster_orient(job: Job) -> str | None:
+    """"portrait"/"landscape" when this video's frame can carry a poster thumbnail, else None."""
+    return thumbmodern.orientation_for_aspect(job.aspect_ratio)
+
+
+def _poster_wanted(job: Job) -> str | None:
+    """The orientation of the poster a new video gets automatically, or None for no poster:
+    posters switched off, thumbnail text off (globally or for this video), or a squarish frame."""
+    if not (config.THUMB_POSTER_ENABLED and config.THUMB_TEXT_ENABLED and job.thumb_text):
+        return None
+    return _poster_orient(job)
+
+
+def _design_poster(job: Job, plan: dict, design: str = "", avoid: str = "") -> str:
+    """Pick the design (the channel's next one unless `design` is given), have the LLM write its
+    scene and copy into the plan, and return the design id."""
+    design = design or thumbdesigns.pick(job.channel, key=job.channel_id, avoid=avoid)
+    plan.update(llm.write_thumbnail_modern(plan.get("title", ""), plan.get("narration", ""),
+                                           plan.get("style", ""), channel=job.channel,
+                                           used=plan.get("cast_used"),
+                                           idea=plan.get("thumbnail_idea", ""),
+                                           reel=plan.get("reel") if _reel(job) else None,
+                                           design=design, orient=_poster_orient(job) or "portrait"))
+    return plan["thumbnail_design"]
 
 
 def _unletterbox(job: Job, base: Path):
@@ -2738,7 +2766,32 @@ def _run(job: Job):
             raise
         except Exception as e:  # noqa: BLE001
             job.add_log(f"thumbnail generation failed ({e}); continuing without it")
-    _thumb_variants(job, plan)
+    # 5b. the poster thumbnail: one of the channel's designs (a different one from its previous
+    # video), drawn over its own render and made the active thumbnail. Non-fatal like the rest.
+    poster = d / MODERN_BASE
+    select = None
+    if _poster_wanted(job) and poster.exists() and poster.stat().st_size > 1000:
+        job.add_log("resume: reusing the poster thumbnail")
+    elif _poster_wanted(job):
+        try:
+            _check_cancel(job)
+            if not (plan.get("thumbnail_modern_prompt") and plan.get("thumbnail_design")):
+                job.set("thumbnail", "designing the poster thumbnail with vLLM")
+                _design_poster(job, plan)
+                (d / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+            _gpu_gate(job)
+            name = thumbdesigns.get(plan["thumbnail_design"]).name
+            job.set("thumbnail", f"rendering the poster thumbnail ({name})")
+            tw, th = _render_thumbnail(job, plan, poster, on_progress=_progress(job, "thumbnail"),
+                                       should_stop=lambda: job.cancel_requested,
+                                       prompt_key="thumbnail_modern_prompt", logo=False)
+            select = MODERN
+            job.add_log(f"poster thumbnail ready: {name} ({tw}x{th})")
+        except JobCancelled:
+            raise
+        except Exception as e:  # noqa: BLE001
+            job.add_log(f"poster thumbnail failed ({e}); the classic thumbnail is kept")
+    _thumb_variants(job, plan, select=select)
 
     # 6. secondary music track (narration+music mode only; non-fatal; reused on resume)
     if mode == "narration+music" and (d / "music.mp3").exists() and (d / "music.mp3").stat().st_size > 1000:
@@ -3759,49 +3812,52 @@ class JobManager:
             job.add_log(f"viewer resource regeneration failed: {e}")
             job.set("done", "viewer resource unchanged")
 
-    def regen_thumbnail(self, job_id: str, style: str = "classic") -> Job:
+    def regen_thumbnail(self, job_id: str, style: str = "classic", design: str = "") -> Job:
         """Render a new thumbnail with a fresh concept and seed. Runs in a side thread -
         it is a single ~30 s render, so it does not go through the job queue.
 
-        style "classic" replaces the classic render and its text variants; "modern" renders the
-        poster-style thumbnail (services/thumbmodern.py) and ADDS it to the choices, leaving the
-        classic ones as they are - a second "modern" replaces only the previous modern one."""
+        style "classic" replaces the classic render and its text variants; "modern" renders a
+        poster thumbnail (services/thumbdesigns.py) and ADDS it to the choices, leaving the
+        classic ones as they are - a second "modern" replaces only the previous poster. `design`
+        picks the poster design; "" takes the channel's next one, never the video's current one."""
         if style not in ("classic", "modern"):
             raise ValueError(f"unknown thumbnail style {style!r}")
+        if design and design not in thumbdesigns.DESIGNS:
+            raise ValueError(f"unknown thumbnail design {design!r}")
         with self.lock:
             job = self._maintenance_target(job_id)
-            if style == "modern" and not thumbcover.eligible_aspect(job.aspect_ratio):
-                raise ValueError("modern thumbnails are for 9:16 (portrait) videos")
-            job.set("thumbnail", f"generating a {style} thumbnail")
-        target = self._regen_thumbnail_modern if style == "modern" else self._regen_thumbnail
-        threading.Thread(target=target, args=(job,), daemon=True).start()
+            if style == "modern" and not _poster_orient(job):
+                raise ValueError("poster thumbnails are for 9:16 and 16:9 videos")
+            job.set("thumbnail", f"generating a {'poster' if style == 'modern' else style} thumbnail")
+        if style == "modern":
+            threading.Thread(target=self._regen_thumbnail_modern, args=(job, design), daemon=True).start()
+        else:
+            threading.Thread(target=self._regen_thumbnail, args=(job,), daemon=True).start()
         return job
 
-    def _regen_thumbnail_modern(self, job: Job):
+    def _regen_thumbnail_modern(self, job: Job, design: str = ""):
         d = job.dir
         try:
             plan = json.loads((d / "plan.json").read_text(encoding="utf-8"))
-            job.set("thumbnail", "designing a modern thumbnail with vLLM")
-            plan.update(llm.write_thumbnail_modern(plan.get("title", ""), plan.get("narration", ""),
-                                                   plan.get("style", ""), channel=job.channel,
-                                                   used=plan.get("cast_used"),
-                                                   idea=plan.get("thumbnail_idea", ""),
-                                                   reel=plan.get("reel") if _reel(job) else None))
+            current = plan.get("thumbnail_design") or ("tech" if plan.get("thumbnail_modern") else "")
+            job.set("thumbnail", "designing a poster thumbnail with vLLM")
+            design = _design_poster(job, plan, design=design, avoid=current)
+            name = thumbdesigns.get(design).name
             (d / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
             schedule.wait_until_open(on_wait=lambda s: job.set("thumbnail", schedule.describe_wait()))
             gpu.wait_until_free(job.id, on_wait=lambda h: job.set(
                 "thumbnail", "waiting for the GPU - another video is rendering"))
-            job.set("thumbnail", "rendering the modern thumbnail")
-            # no logo on the picture: the poster puts it in its brand header, top-left
+            job.set("thumbnail", f"rendering the poster thumbnail ({name})")
+            # no logo on the picture: every poster design places it itself, larger
             tw, th = _render_thumbnail(job, plan, d / MODERN_BASE, on_progress=_progress(job, "thumbnail"),
                                        prompt_key="thumbnail_modern_prompt", logo=False)
             _thumb_variants(job, plan, select=MODERN)
             (d / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
-            job.set("done", "modern thumbnail generated")
-            job.add_log(f"modern thumbnail generated ({tw}x{th})")
+            job.set("done", f"poster thumbnail generated ({name})")
+            job.add_log(f"poster thumbnail generated: {name} ({tw}x{th})")
         except Exception as e:  # noqa: BLE001
-            job.add_log(f"modern thumbnail failed: {e}")
-            job.set("done", f"modern thumbnail failed: {e}")
+            job.add_log(f"poster thumbnail failed: {e}")
+            job.set("done", f"poster thumbnail failed: {e}")
         finally:
             gpu.release(job.id)
 

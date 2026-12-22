@@ -17,7 +17,8 @@ from pydantic import BaseModel
 import config
 from pipeline import JobManager, resolve_video_mode, upload_description
 from services import (auth, avatar, bible, browser, cast, channels, compilation, gpu, llm,
-                      music_upload, ownership, planner, reel, schedule, users, video, voices)
+                      music_upload, ownership, planner, reel, schedule, thumbdesigns, users, video,
+                      voices)
 
 app = FastAPI(title="VideoGen")
 channels.ensure_default_channel()   # migrate the legacy single-channel setup on first start
@@ -580,7 +581,8 @@ def cancel_job(job_id: str, user: dict = Depends(auth.require_user)):
 def job_details(job_id: str, user: dict = Depends(auth.require_user)):
     """Transcript text, LLM plan and full log for the detail page."""
     job = _owned_job(job_id, user)
-    d = {"transcript": None, "plan": None, "log": job.log, "lyrics": job.lyrics}
+    d = {"transcript": None, "plan": None, "log": job.log, "lyrics": job.lyrics,
+         "thumb_designs": thumbdesigns.listing(job.channel)}   # the poster picker, own pool first
     t = job.dir / "transcript.txt"
     if t.exists():
         d["transcript"] = t.read_text(encoding="utf-8", errors="replace")
@@ -1513,7 +1515,8 @@ def set_thumbnail(job_id: str, body: ThumbBody, user: dict = Depends(auth.requir
 
 
 class RegenThumbBody(BaseModel):
-    style: str = "classic"       # "classic" (render + text variants) or "modern" (the 9:16 poster)
+    style: str = "classic"       # "classic" (render + text variants) or "modern" (a poster design)
+    design: str = ""             # poster design id (services/thumbdesigns.py); "" = the channel's next one
 
 
 @app.post("/jobs/{job_id}/regen-thumbnail")
@@ -1521,7 +1524,8 @@ def regen_thumbnail(job_id: str, body: RegenThumbBody | None = None,
                     user: dict = Depends(auth.require_user)):
     _owned_job(job_id, user)
     try:
-        return _job_json(manager.regen_thumbnail(job_id, style=(body.style if body else "classic")))
+        return _job_json(manager.regen_thumbnail(job_id, style=(body.style if body else "classic"),
+                                                 design=(body.design if body else "")))
     except KeyError:
         raise HTTPException(404, "job not found")
     except ValueError as e:

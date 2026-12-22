@@ -15,7 +15,7 @@ import config
 TMP = Path(tempfile.mkdtemp(prefix="videogen-modern-"))
 config.OUTPUT_DIR = TMP / "output"
 
-from services import llm, thumbcover, thumbmodern, video  # noqa: E402  (config patched first)
+from services import llm, thumbcover, thumbdesigns, thumbmodern, video  # noqa: E402  (config patched first)
 import pipeline  # noqa: E402
 
 FULL = {
@@ -107,10 +107,111 @@ class Render(unittest.TestCase):
             thumbmodern.draw_icon(ImageDraw.Draw(im), name, 60, 60, 90)
             self.assertIsNotNone(im.getbbox(), name)
 
-    def test_a_landscape_base_is_refused(self):
-        wide = make_base(self.d / "wide.jpg", size=(1280, 720))
+    def test_a_square_base_is_refused(self):
+        square = make_base(self.d / "sq.jpg", size=(1080, 1080))
         with self.assertRaises(ValueError):
-            thumbmodern.render(wide, self.d / "w.jpg", FULL)
+            thumbmodern.render(square, self.d / "s.jpg", FULL)
+
+    def test_the_header_logo_is_bigger(self):
+        logo = self.d / "logo.png"
+        Image.new("RGBA", (200, 200), (255, 0, 0, 255)).save(logo)
+        out = thumbmodern.render(self.base, self.d / "big.jpg", FULL, brand="X", logo=logo)
+        with Image.open(out) as im:                     # 200 of 1080 design px: well past the old 128
+            r, g, b = im.convert("RGB").getpixel((int(im.width * (56 + 180) / 1080), int(im.height * (44 + 180) / 1920)))
+        self.assertGreater(r, 180)
+        self.assertLess(g, 90)
+
+
+KIDS = {"title": "Baby Animals Song", "strip": "Let's Sing!", "badge": {"icon": "music", "text": "Sing Along"}}
+GENERAL = {"title": "The Hidden Lake", "strip": "We Found It", "line": "Day 3", "tagline": "Travel • Wild",
+           "badge": {"icon": "star", "text": "Must See"},
+           "cards": [{"icon": "check", "text": "Cut The Boards"}, {"icon": "check", "text": "Sand Every Edge"}]}
+
+
+class Designs(unittest.TestCase):
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp(prefix="designs-", dir=TMP))
+        self.logo = self.d / "logo.png"
+        Image.new("RGBA", (300, 200), (255, 0, 0, 255)).save(self.logo)
+
+    def test_every_design_renders_both_ways(self):
+        for size in ((720, 1280), (1280, 720), (1260, 540)):
+            base = make_base(self.d / f"b{size[0]}.jpg", size=size)
+            for did, des in thumbdesigns.DESIGNS.items():
+                copy = FULL if did == "tech" else KIDS if des.kids else GENERAL
+                out = thumbdesigns.render(base, self.d / f"{did}_{size[0]}.jpg", copy, brand="Happy Channel",
+                                          logo=self.logo, design=did)
+                with Image.open(out) as a, Image.open(base) as b:
+                    self.assertEqual(a.size, b.size, (did, size))
+                    self.assertIsNotNone(ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox())
+
+    def test_designs_render_without_a_logo_or_a_brand(self):
+        base = make_base(self.d / "p.jpg")
+        for did in thumbdesigns.DESIGNS:
+            thumbdesigns.render(base, self.d / f"bare_{did}.jpg", {"title": "Just A Title"}, design=did)
+
+    def test_an_unknown_design_is_the_tech_poster(self):
+        self.assertEqual(thumbdesigns.get("nope").id, "tech")
+        self.assertEqual(thumbdesigns.get("").id, "tech")
+
+    def test_orientation(self):
+        o = thumbmodern.orientation_for_aspect
+        self.assertEqual(o("9:16 (Portrait Widescreen)"), "portrait")
+        self.assertEqual(o("16:9 (Widescreen)"), "landscape")
+        self.assertEqual(o("21:9 (Ultrawide)"), "landscape")
+        for squarish in ("1:1 (Square)", "4:3 (Standard)", "3:4 (Portrait Standard)", "2:3 (Portrait Photo)"):
+            self.assertIsNone(o(squarish), squarish)
+
+
+class Rotation(unittest.TestCase):
+
+    def setUp(self):
+        self.out = Path(tempfile.mkdtemp(prefix="rot-", dir=TMP))
+        self.patch = mock.patch.object(config, "OUTPUT_DIR", self.out)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def test_kids_channels_get_only_kids_designs(self):
+        pool = thumbdesigns.pool({"audience": "kids", "video_type": "animated"})
+        self.assertEqual(len(pool), 3)
+        self.assertTrue(all(thumbdesigns.DESIGNS[i].kids for i in pool))
+
+    def test_pools_follow_the_channel(self):
+        tech = thumbdesigns.pool({"audience": "general", "video_type": "tech"})
+        for clean in ("tech_clean", "tech_split", "tech_glass", "tech_spotlight"):
+            self.assertIn(clean, tech)
+        self.assertNotIn("tech", tech)              # the dense poster is picker-only, never automatic
+        self.assertIn("tech", [d["id"] for d in thumbdesigns.listing({"audience": "general", "video_type": "tech"})])
+        self.assertNotIn("tech_clean", thumbdesigns.pool({"audience": "general", "video_type": "real"}))
+        fam = thumbdesigns.pool({"audience": "family", "video_type": "animated"})
+        self.assertIn("kids_storybook", fam)
+        self.assertNotIn("kids_bubbly", fam)
+        for ch in ({}, None, {"audience": "?", "video_type": "?"}):
+            self.assertGreaterEqual(len(thumbdesigns.pool(ch)), 2)
+
+    def test_consecutive_videos_get_different_designs(self):
+        ch = {"audience": "kids"}
+        picks = [thumbdesigns.pick(ch, key="c1") for _ in range(6)]
+        for a, b in zip(picks, picks[1:]):
+            self.assertNotEqual(a, b)
+        self.assertEqual(set(picks), set(thumbdesigns.pool(ch)))     # the whole pool comes round
+
+    def test_channels_rotate_independently(self):
+        ch = {"audience": "general", "video_type": "tech"}
+        a = thumbdesigns.pick(ch, key="A")
+        self.assertEqual(thumbdesigns.pick(ch, key="B"), a)
+
+    def test_the_current_design_is_avoided(self):
+        ch = {"audience": "kids"}
+        first = thumbdesigns.pool(ch)[0]
+        self.assertNotEqual(thumbdesigns.pick(ch, key="fresh", avoid=first), first)
+
+    def test_a_broken_rotation_file_is_ignored(self):
+        (self.out / "thumb_design_rotation.json").write_text("{not json", encoding="utf-8")
+        self.assertIn(thumbdesigns.pick({"audience": "kids"}, key="x"), thumbdesigns.pool({"audience": "kids"}))
 
 
 class Letterbox(unittest.TestCase):
@@ -154,6 +255,24 @@ class LlmField(unittest.TestCase):
         self.assertIn('"thumbnail_modern"', prompts[0])
         self.assertIn("no letterbox", prompts[0])
         self.assertEqual(res["thumbnail_modern"]["strip"], "Run Offline")
+        self.assertEqual(res["thumbnail_design"], "tech")
+
+    def test_a_kids_design_asks_for_kids_copy_only(self):
+        prompts = []
+
+        def grab(msgs, **kw):
+            prompts.append(msgs[-1]["content"])
+            return {"thumbnail_modern_prompt": "a smiling bunny", "thumbnail_modern": KIDS}
+        with mock.patch.object(llm, "_chat", side_effect=grab):
+            res = llm.write_thumbnail_modern("T", "n", "s", design="kids_bubbly", orient="landscape")
+        p = prompts[0]
+        self.assertIn("young children", p)
+        self.assertIn("Nothing scary", p)
+        self.assertIn("LEFT half", p)                       # the landscape composition
+        self.assertIn('"badge"', p)
+        self.assertNotIn('"cards"', p)                      # a field this design does not draw
+        self.assertIn("music", p)                           # the kids icon list
+        self.assertEqual(res["thumbnail_design"], "kids_bubbly")
 
     def test_unusable_answer_is_an_error(self):
         with mock.patch.object(llm, "_chat", return_value={"thumbnail_modern_prompt": "p"}):
@@ -217,15 +336,75 @@ class PipelineWiring(unittest.TestCase):
         with Image.open(self.d / "thumb_base.jpg") as im:
             self.assertEqual(video.letterbox_rows(im.convert("RGB")), (0, 0))
 
-    def test_modern_needs_a_portrait_video(self):
+    def test_a_poster_needs_a_portrait_or_wide_video(self):
         mgr = pipeline.JobManager.__new__(pipeline.JobManager)
         mgr.lock = mock.MagicMock()
-        self.job.aspect_ratio = "16:9 (Widescreen)"
+        self.job.aspect_ratio = "1:1 (Square)"
         with mock.patch.object(mgr, "_maintenance_target", create=True, return_value=self.job):
             with self.assertRaises(ValueError):
                 mgr.regen_thumbnail("x", style="modern")
             with self.assertRaises(ValueError):
                 mgr.regen_thumbnail("x", style="fancy")
+            with self.assertRaises(ValueError):
+                mgr.regen_thumbnail("x", style="modern", design="no_such_design")
+
+    def test_the_plan_design_is_drawn_and_labelled(self):
+        self.plan["thumbnail_design"] = "kids_storybook"
+        self.plan["thumbnail_modern"] = thumbmodern.normalize(KIDS)
+        with self.no_logo, mock.patch.object(config, "THUMB_COVER_ENABLED", False):
+            pipeline._thumb_variants(self.job, self.plan, select=pipeline.MODERN)
+        rec = self.plan["thumbnail_variants"][-1]
+        self.assertEqual(rec["design"], "kids_storybook")
+        self.assertTrue(rec["text"].startswith("Kids: Storybook"))
+
+    def test_an_old_plan_without_a_design_is_the_tech_poster(self):
+        with self.no_logo, mock.patch.object(config, "THUMB_COVER_ENABLED", False):
+            pipeline._thumb_variants(self.job, self.plan)
+        self.assertEqual(self.plan["thumbnail_variants"][-1]["design"], "tech")
+
+    def test_a_landscape_poster_is_drawn(self):
+        for name in ("thumb_base.jpg", pipeline.MODERN_BASE):
+            make_base(self.d / name, size=(1280, 720))
+        self.job.aspect_ratio = "16:9 (Widescreen)"
+        self.plan["thumbnail_design"] = "bold"
+        self.plan["thumbnail_modern"] = thumbmodern.normalize(GENERAL)
+        with self.no_logo:
+            k = pipeline._thumb_variants(self.job, self.plan, select=pipeline.MODERN)
+        self.assertEqual(self.plan["thumbnail_variants"][k - 1]["layout"], "modern", self.logs)
+
+    def test_the_automatic_poster_follows_the_switches(self):
+        self.job.thumb_text = True
+        with mock.patch.object(config, "THUMB_POSTER_ENABLED", True), \
+                mock.patch.object(config, "THUMB_TEXT_ENABLED", True):
+            self.assertEqual(pipeline._poster_wanted(self.job), "portrait")
+            self.job.aspect_ratio = "4:3 (Standard)"
+            self.assertIsNone(pipeline._poster_wanted(self.job))
+            self.job.aspect_ratio = "9:16 (Portrait Widescreen)"
+            self.job.thumb_text = False
+            self.assertIsNone(pipeline._poster_wanted(self.job))
+        self.job.thumb_text = True
+        with mock.patch.object(config, "THUMB_POSTER_ENABLED", False):
+            self.assertIsNone(pipeline._poster_wanted(self.job))
+
+    def test_design_poster_uses_the_rotation(self):
+        self.job.channel = {"audience": "kids", "name": "Tots"}
+        self.job.channel_id = "kidsch"
+        seen = []
+
+        def fake(*a, **kw):
+            seen.append((kw["design"], kw["orient"]))
+            return {"thumbnail_modern_prompt": "p", "thumbnail_modern": thumbmodern.normalize(KIDS),
+                    "thumbnail_design": kw["design"]}
+        out = Path(tempfile.mkdtemp(prefix="rot-", dir=TMP))
+        with mock.patch.object(config, "OUTPUT_DIR", out), \
+                mock.patch.object(llm, "write_thumbnail_modern", side_effect=fake), \
+                mock.patch.object(pipeline, "_reel", return_value=False):
+            a = pipeline._design_poster(self.job, self.plan)
+            b = pipeline._design_poster(self.job, self.plan, avoid=a)
+        self.assertNotEqual(a, b)
+        self.assertTrue(a.startswith("kids_") and b.startswith("kids_"))
+        self.assertEqual(seen[0][1], "portrait")
+        self.assertEqual(self.plan["thumbnail_design"], b)
 
 
 if __name__ == "__main__":

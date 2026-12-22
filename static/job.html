@@ -325,9 +325,12 @@
     <div class="row" style="margin-top:12px">
       <a class="btn secondary sm" id="thumbDl">Download thumbnail</a>
       <button class="btn sm" id="thumbRegen" hidden>New classic thumbnail</button>
-      <button class="btn sm" id="thumbModern" hidden title="A tech-ad poster: brand header, big headline, feature cards and a banner. Added next to the existing thumbnails.">New modern thumbnail</button>
+      <button class="btn sm" id="thumbModern" hidden title="A designed poster: big channel logo, headline and the design's decoration. Added next to the existing thumbnails.">New poster thumbnail</button>
+      <select id="thumbDesign" hidden title="Poster design" style="width:auto">
+        <option value="">Next design (auto)</option>
+      </select>
     </div>
-    <div class="hint" id="thumbStyleHint" hidden style="margin-top:6px">Classic: the picture with a short headline. Modern: a dense tech-ad poster. A new modern thumbnail is added to the choices above; the classic ones stay.</div>
+    <div class="hint" id="thumbStyleHint" hidden style="margin-top:6px">Classic: the picture with a short headline. Poster: a designed layout; "Next design" picks a different design from the current one (kids channels get their own playful set). A new poster is added to the choices above; the classic ones stay.</div>
   </section>
 
   <section class="card" id="partsSec" hidden>
@@ -480,6 +483,7 @@ async function loadDetails(j) {
   if (detailsStamp === j.updated) return;
   const d = await api(`/jobs/${jobId}/details`);
   detailsStamp = j.updated;
+  renderThumbDesigns(d.thumb_designs);
   if (d.transcript) {
     $("#transcriptSec").hidden = false;
     $("#transcriptCount").textContent = `(${d.transcript.split(/\s+/).length} words)`;
@@ -561,6 +565,18 @@ async function loadDetails(j) {
 
 let lastJob = null;
 let castFromPlan = false;   // once the plan names this video's cast, the roster fallback stops overwriting it
+
+// the poster design picker: the channel's own designs first, then the rest
+let thumbDesignsShown = false;
+function renderThumbDesigns(list) {
+  if (thumbDesignsShown || !Array.isArray(list) || !list.length) return;
+  thumbDesignsShown = true;
+  const own = list.filter(x => x.suggested), rest = list.filter(x => !x.suggested);
+  const opt = x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`;
+  $("#thumbDesign").innerHTML = `<option value="">Next design (auto)</option>`
+    + (own.length ? `<optgroup label="This channel">${own.map(opt).join("")}</optgroup>` : "")
+    + (rest.length ? `<optgroup label="Other designs">${rest.map(opt).join("")}</optgroup>` : "");
+}
 
 function renderThumbVariants(variants, j) {
   const recs = Array.isArray(variants) ? variants : [];
@@ -849,9 +865,10 @@ function update(j) {
   $("#thumbImg").hidden = !hasThumb;
   $("#thumbDl").hidden = !hasThumb;
   $("#thumbRegen").textContent = hasThumb ? "New classic thumbnail" : "Generate classic thumbnail";
-  // the modern poster is designed on a 9:16 canvas
-  const portrait = /^9:16/.test(j.aspect_ratio || "");
-  $("#thumbModern").hidden = j.status !== "done" || !portrait;
+  // posters have a 9:16 and a 16:9 (or wider) layout; squarish frames keep the classic ones
+  const posterAspect = /^(9:16|16:9|21:9)/.test(j.aspect_ratio || "");
+  $("#thumbModern").hidden = j.status !== "done" || !posterAspect;
+  $("#thumbDesign").hidden = $("#thumbModern").hidden;
   $("#thumbStyleHint").hidden = $("#thumbModern").hidden;
   if (hasThumb) {
     // re-rendered whenever the job changes, not once: switching variant rewrites thumbnail.jpg
@@ -1569,15 +1586,17 @@ $("#regenBtn").onclick = async () => {
 };
 
 async function regenThumb(style) {
+  const design = style === "modern" ? $("#thumbDesign").value : "";
+  const which = design ? `"${$("#thumbDesign").selectedOptions[0].textContent}"` : "the next design";
   const msg = style === "modern"
-    ? "Generate a modern thumbnail? A poster-style cover is designed and rendered (~1 minute). It is added next to the existing thumbnails."
+    ? `Generate a poster thumbnail in ${which}? It is designed and rendered (~1 minute) and added next to the existing thumbnails.`
     : "Generate a new classic thumbnail? A fresh concept and image are created (~1 minute). The current classic thumbnails are replaced.";
   if (!confirm(msg)) return;
   try {
     await api(`/jobs/${jobId}/regen-thumbnail`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ style }) });
-    toast(`${style === "modern" ? "Modern" : "Classic"} thumbnail started`);
+      body: JSON.stringify({ style, design }) });
+    toast(`${style === "modern" ? "Poster" : "Classic"} thumbnail started`);
     startPolling(); refresh();
   } catch (e) { toast(e.message, true); }
 }

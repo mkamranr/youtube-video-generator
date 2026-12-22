@@ -76,7 +76,7 @@ Give it a YouTube link, a topic, your own script or a GitHub / Hugging Face page
 - **On-screen story board.** Fact cards in eight layouts (big stat, comparison, steps, quote and more) are timed to the narration.
 - **Burned-in captions** that highlight each word as it is spoken, plus a hook card, an end card and a progress bar.
 - **Reel format.** Scored hook options, a scene-by-scene plan with one call to action, layouts that keep text inside the safe area for Reels and Shorts, captions written for each platform, and a step where a person approves the finished video before it is published.
-- **Thumbnails that carry text.** An LLM designs the scene and the video model renders it. The channel logo is added, and a short headline is drawn over it in three styles. Videos with a presenter get a second thumbnail that includes them.
+- **Thumbnails that carry text.** An LLM designs the scene and the video model renders it. The channel logo is added, and a short headline is drawn over it in three styles. 9:16 and 16:9 videos also get a designed poster thumbnail, rotating through several designs so consecutive videos look different, with a playful set of its own for kids channels. Videos with a presenter get a second thumbnail that includes them.
 - **SEO that ships.** Keyword-optimised titles and descriptions, real tags, the right category and auto-generated chapters.
 - **The video keeps its promises.** If the script offers the viewer a checklist or guide, that resource is written and attached to the video.
 
