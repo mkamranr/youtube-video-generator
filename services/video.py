@@ -279,7 +279,7 @@ def fill_letterbox(img, min_fraction: float = 0.10):
     return bg, True
 
 
-LOGO_WIDTH = 0.22    # the channel logo on a thumbnail: this fraction of the frame width
+LOGO_WIDTH = 0.28    # the channel logo on a thumbnail: this fraction of the frame width
 
 
 def overlay_logo(img, logo):

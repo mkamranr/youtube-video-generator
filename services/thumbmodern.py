@@ -396,8 +396,8 @@ def _backdrop_landscape(img: Image.Image) -> Image.Image:
 
 # ---- the shared kit: orientation, canvases, text blocks, the logo ------------------------
 LANDSCAPE_W = 1920          # landscape design canvas width; its height follows the frame's aspect
-LOGO_PORTRAIT = 200         # channel logo side on the 1080-wide portrait canvas
-LOGO_LANDSCAPE = 184        # ... and on the 1920-wide landscape canvas (at 1080 tall)
+LOGO_PORTRAIT = 260         # channel logo side on the 1080-wide portrait canvas
+LOGO_LANDSCAPE = 240        # ... and on the 1920-wide landscape canvas (at 1080 tall)
 
 
 def orientation(size) -> str | None:

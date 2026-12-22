@@ -255,7 +255,7 @@ def draw(base: Image.Image, cover: dict, seed: int = 7) -> Image.Image:
     size = base.size
     rng = random.Random(seed)
     img = _backdrop(base.convert("RGBA").resize((DW, DH), Image.LANCZOS))
-    y = 285                 # under the channel logo (video.LOGO_WIDTH of the width, top-right)
+    y = 350                 # under the channel logo (video.LOGO_WIDTH of the width, top-right)
 
     # headline + the follow-up lines, one shadowed layer
     text = Image.new("RGBA", (DW, DH))
@@ -370,7 +370,7 @@ def render(base_jpg, out_jpg, cover: dict, logo=None) -> Path:
         video.overlay_logo(out, logo)
     else:
         W = out.width
-        side = int(0.25 * W)
+        side = int(0.32 * W)
         box = (W - side, 0, W, side)
         out.paste(original.crop(box), box[:2])
     out_jpg = Path(out_jpg)
